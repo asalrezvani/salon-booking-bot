@@ -55,9 +55,9 @@ def send_message(*args, **kwargs):
     try:
         return antiflood(bot.send_message, *args, **kwargs)
     except telebot.apihelper.ApiTelegramException:
-        print(f'bot was blocked by the user')
+        logging.warning('Bot was blocked by the user')
     except Exception as e:
-        print(repr(e))
+        logging.exception('Error while sending message')
 
 def create_calendar(year=None, month=None):
     today = jdatetime.date.today()
@@ -93,11 +93,14 @@ def create_calendar(year=None, month=None):
     first_day = jdatetime.date(year, month ,1)
     start = first_day.weekday()
     week = []
+    with open ('days_off.txt')as f:
+        days_off = f.read().splitlines()
     for _ in range(start):
         week.append(InlineKeyboardButton('.',callback_data='date_none'))
     for day in range(1, month_days+1):
         select_day = jdatetime.date(year,month,day)
-        if select_day <= today:
+        select_day_date = select_day.strftime('%Y_%m_%d')
+        if select_day_date in days_off or select_day <= today:
             week.append(InlineKeyboardButton('❌', callback_data='date_none'))
         else:
             week.append(InlineKeyboardButton(str(day), callback_data=f'date_{year}_{month}_{day}'))
@@ -117,7 +120,9 @@ def create_times(cid):
     service_id = user_data[cid]['service_id']
     pers_id = user_data[cid]['pers_id']
     date = user_data[cid]['date']
-    pers_serv_id = get_personnel_service_data(pers_id,service_id)
+    shamsi_date = jdatetime.date.strptime(date,'%Y_%m_%d')
+    miladi_date = shamsi_date.togregorian()
+    pers_serv_id = get_personnel_service_pers_id(pers_id=pers_id)
     duration = get_service_duration(ID=service_id)
     taking_turns = get_taking_turn_data()
     markup = InlineKeyboardMarkup()
@@ -125,14 +130,19 @@ def create_times(cid):
     while start_time + duration <= closing_time:
         times = start_time.strftime("%H:%M")
         time_dalta = datetime.timedelta(hours=start_time.hour , minutes=start_time.minute)
-        reserve = False  
+        reserve = False
         for taking_turn in taking_turns:
-            if taking_turn['PERS_SERV_ID'] == pers_serv_id:
-                if taking_turn['DATE'] == date:
-                    if taking_turn['TIME'] == time_dalta:
-                        if taking_turn['STATUS'] == 'reserved':
-                            reserve = True
-                            break
+            if taking_turn['PERS_SERV_ID'] in pers_serv_id:
+                if taking_turn['DATE'] == miladi_date:
+                    if taking_turn['STATUS'] == 'reserved':
+                        reserved_serv_id = get_personnel_service_serv_id(ID= taking_turn['PERS_SERV_ID'])
+                        duration_reserved = get_service_duration(ID= reserved_serv_id)
+                        end_time_service = taking_turn['TIME'] + duration_reserved
+                        end_time = time_dalta + duration
+                        if time_dalta < end_time_service:
+                            if taking_turn['TIME'] < end_time:
+                                reserve = True
+                                break
         if not reserve:
             buttons.append(InlineKeyboardButton(times , callback_data=f'time_{times}'))
         start_time += duration
@@ -356,13 +366,16 @@ def callback_ok_cancel_handler(call):
         if cid in known_users:
             user_name = known_users[cid]['NAME']
             taking_turn_data = insert_taking_turn_data(cust_id=cid,pers_serv_id=pers_serv_id,date=miladi_date,time=hour,status='reserved')
+            logging.info('Taking turn inserted successfully')
             bot.answer_callback_query(call_id, text['sabt'])
             bot.edit_message_text(text['reservation_message'].format(user_name,service,date,hour,personnel),cid ,mid, reply_markup=None)
         else:
             name = user_data[cid]['name']
             number = user_data[cid]['number']
             customer_data = insert_customer_data(cid=cid,name=name,phone=number,birth_date=birth1)
+            logging.info('Customer inserted successfully.')
             taking_turn_data = insert_taking_turn_data(cust_id=cid,pers_serv_id=pers_serv_id,date=miladi_date,time=hour,status='reserved')
+            logging.info('Taking turn inserted successfully.')
             bot.answer_callback_query(call_id, text['sabt'])
             bot.edit_message_text(text['reservation_message'].format(name,service,date,hour,personnel),cid ,mid, reply_markup=None)
             user_step.pop(cid)
@@ -380,6 +393,7 @@ def callback_yes_no_handler(call):
     data = call.data
     if data == 'yes':
         update_taking_turn_status(CUST_ID=cid)
+        logging.info('Taking turn canclled successfully.')
         bot.answer_callback_query(call_id , text['laqv'])
         bot.edit_message_text(text['cancel'],cid, mid, reply_markup=None)
     elif data == 'no':
@@ -542,65 +556,96 @@ def call_us_handler(message):
 def user_step_AC_hanlder(message):
     cid = message.chat.id
     category = message.text
-    category_info = category.split('\n')
-    category_name = category_info[0].split(':',1)[-1]
-    category_id = insert_category_data(name=category_name)
-    send_message(cid, f'{text['insert_category'].format(category_id)}')
-    user_step.pop(cid)
+    if ':' in category:
+        category_data = get_category_data()
+        category_info = category.split('\n')
+        category_name = category_info[0].split(':',1)[-1].strip()
+        if {'NAME' : category_name} in category_data:
+            send_message(cid, text['category_data'])
+        else:
+            category_id = insert_category_data(name=category_name)
+            send_message(cid, f'{text['insert_category'].format(category_id)}')
+            user_step.pop(cid)
+    else:
+        send_message(cid, text['write_true'])
 
 @bot.message_handler(func= lambda message: user_step.get(message.chat.id) == 'AS')
 def user_step_AS_handler(message):
     cid = message.chat.id
     service = message.text
     service_info = service.split('\n')
-    category_name = service_info[0].split(':',1)[-1]
-    service_name = service_info[1].split(':',1)[-1]
-    duration = service_info[2].split(':',1)[-1]
-    category_id = get_category_id(name=category_name)
-    service_id = insert_service_data(categ_id=category_id, name=service_name, duration=duration)
-    send_message(cid, f'{text['insert_service'].format(service_id)}')
-    user_step.pop(cid)
+    if len(':') in service_info == 3:
+        service_data = get_service_name()
+        category_name = service_info[0].split(':',1)[-1].strip()
+        service_name = service_info[1].split(':',1)[-1].strip()
+        duration = service_info[2].split(':',1)[-1].strip()
+        if {'NAME' : service_name} in service_data:
+            send_message(cid, text['service_data'])
+        else:
+            category_id = get_category_id(name=category_name)
+            service_id = insert_service_data(categ_id=category_id, name=service_name, duration=duration)
+            send_message(cid, f'{text['insert_service'].format(service_id)}')
+            user_step.pop(cid)
+    else:
+        send_message(cid, text['write_true'])
 
 @bot.message_handler(func= lambda message: user_step.get(message.chat.id) == 'AP')
 def user_step_AP_handler(message):
     cid = message.chat.id
     personnel = message.text
     personnel_info = personnel.split('\n')
-    personnel_name = personnel_info[0].split(':',1)[-1]
-    service_name = personnel_info[1].split(':',1)[-1].split(',')
-    service_names = [name for name in service_name]
-    personnel_id = insert_personnel_data(name=personnel_name)
-    for service_name in service_names:
-        service_id = get_service_id(name=service_name)
-        personnel_service = insert_personnel_service_data(pers_id=personnel_id,serv_id=service_id)
-    send_message(cid, f'{text['insert_personnel'].format(personnel_id)}')
-    user_step.pop(cid)
+    if len(':') in personnel_info == 2:
+        personnel_name = personnel_info[0].split(':',1)[-1].strip()
+        service_name = personnel_info[1].split(':',1)[-1].split(',').strip()
+        service_names = [name for name in service_name]
+        personnel_id = insert_personnel_data(name=personnel_name)
+        for service_name in service_names:
+            service_id = get_service_id(name=service_name)
+            personnel_service = insert_personnel_service_data(pers_id=personnel_id,serv_id=service_id)
+        send_message(cid, f'{text['insert_personnel'].format(personnel_id)}')
+        user_step.pop(cid)
+    else:
+        send_message(cid, text['write_true'])
 
 @bot.message_handler(func= lambda message: user_step.get(message.chat.id) == 'PC')
 def user_step_PC_handler(message):
     cid = message.chat.id
     capacity = message.text
     capacity_info = capacity.split('\n')
-    personnel_name = capacity_info[0].split(':',1)[-1]
-    service_name = capacity_info[1].split(':',1)[-1]
-    date = capacity_info[2].split(':',1)[-1]
-    date1 = jdatetime.date.strptime(date, '%Y_%m_%d')
-    date2 = date1.togregorian()
-    max_capacity = capacity_info[3].split(':',1)[-1]
-    personnel_id = get_personnel_id(name=personnel_name)
-    service_id = get_service_id(name=service_name)
-    pers_serv_id = get_personnel_service_data(pers_id=personnel_id,serv_id=service_id)
-    capacity_id = insert_capacity_data(pers_serv_id=pers_serv_id,date=date2,max_capacity=int(max_capacity))
-    send_message(cid, f'{text['insert_capacity'].format(capacity_id)}')
-    user_step.pop(cid)
+    if len(':') in capacity_info == 3:
+        personnel_name = capacity_info[0].split(':',1)[-1].strip()
+        service_name = capacity_info[1].split(':',1)[-1].strip()
+        date = capacity_info[2].split(':',1)[-1].strip()
+        date1 = jdatetime.date.strptime(date, '%Y_%m_%d')
+        date2 = date1.togregorian()
+        max_capacity = capacity_info[3].split(':',1)[-1]
+        personnel_id = get_personnel_id(name=personnel_name)
+        service_id = get_service_id(name=service_name)
+        pers_serv_id = get_personnel_service_data(pers_id=personnel_id,serv_id=service_id)
+        capacity_id = insert_capacity_data(pers_serv_id=pers_serv_id,date=date2,max_capacity=int(max_capacity))
+        send_message(cid, f'{text['insert_capacity'].format(capacity_id)}')
+        user_step.pop(cid)
+    else:
+        send_message(cid, text['write_true'])
 
 @bot.message_handler(func= lambda message: user_step.get(message.chat.id) == 'DO')
 def user_step_DO_handler(message):
     cid = message.chat.id
     date = message.text
-    date_info = date.split(':',1)[-1]
-    days_off = date_info
-    print(days_off)
+    if ':' in date:
+        date_info = date.split(':',1)[-1].strip()
+        days_off = date_info
+        with open('days_off.txt', 'a+')as f:
+            f.seek(0)
+            days = f.read().splitlines()
+            if days_off in days:
+                send_message(cid, text['days_off'])
+            else:
+                if days:
+                    f.write('\n')
+                f.write(days_off)
+    else:
+        send_message(cid, text['write_true'])
 
 @bot.message_handler(func= lambda message: user_step.get(message.chat.id) == 'FN')
 def user_step_FN_handler(message):
@@ -647,8 +692,7 @@ def content_contact_handler(message):
         markup.add(InlineKeyboardButton(text['next'], callback_data='next_step'))
         send_message(cid, text['birth_date'], reply_markup=markup)
         user_step[cid] = 'BD'
-
-    elif cid != contact.user_id :
+    else:
         send_message(cid, text['own_number'])
 
 @bot.message_handler(func= lambda message: True, content_types=['text'])
