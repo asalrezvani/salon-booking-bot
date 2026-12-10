@@ -399,7 +399,8 @@ def callback_yes_no_handler(call):
     elif data == 'no':
         bot.answer_callback_query(call_id, text['laqv'])
         bot.edit_message_reply_markup(cid, mid, reply_markup=None)
-
+        bot.delete_message(cid, mid)
+        
 @bot.message_handler(commands=['start'])
 def command_start_handler(message):
     cid = message.chat.id
