@@ -94,7 +94,7 @@ def create_calendar(year=None, month=None):
     first_day = jdatetime.date(year, month ,1)
     start = first_day.weekday()
     week = []
-    with open ('days_off.txt')as f:
+    with open (os.path.join('Data','days_off.txt'))as f:
         days_off = f.read().splitlines()
     for _ in range(start):
         week.append(InlineKeyboardButton('.',callback_data='date_none'))
@@ -647,6 +647,7 @@ def user_step_DO_handler(message):
                 if days:
                     f.write('\n')
                 f.write(days_off)
+                send_message(cid, text['add_days_off'])
     else:
         send_message(cid, text['write_true'])
 
