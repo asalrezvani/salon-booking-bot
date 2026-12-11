@@ -40,7 +40,9 @@ user_data = dict()
 user_step = dict()
 known_users = dict()
 
-logging.basicConfig(filename="project.log",format="%(asctime)s - %(levelname)s - %(message)s",level=logging.INFO)
+os.makedirs('Data',exist_ok=True)
+os.path.exists('Data/project.log')
+logging.basicConfig(filename="Data/project.log",format="%(asctime)s - %(levelname)s - %(message)s",level=logging.INFO)
 
 def listener(message):
     for m in message:
@@ -636,7 +638,9 @@ def user_step_DO_handler(message):
     if ':' in date:
         date_info = date.split(':',1)[-1].strip()
         days_off = date_info
-        with open('days_off.txt', 'a+')as f:
+        os.makedirs('Data',exist_ok=True)
+        os.path.exists('Data/days_off.txt')
+        with open('Data/days_off.txt', 'a+')as f:
             f.seek(0)
             days = f.read().splitlines()
             if days_off in days:
